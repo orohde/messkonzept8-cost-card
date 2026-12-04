@@ -1,0 +1,182 @@
+# Messkonzept 8 Cost Card
+
+A dashboard card for Home Assistant that shows the **electricity costs of a two-meter cascade with two tariffs**: what the heat pump and the household cost, what the PV system saved and what the feed-in earned – per day, month or year.
+
+*Deutsch: [README.de.md](README.de.md)* · Sister card for the power flow: [messkonzept8-card](https://github.com/orohde/messkonzept8-card) · Website: [worldgate.de](https://worldgate.de/en/home-assistant-en/)
+
+![A month of electricity costs by tariff, with what the PV system contributed](docs/card-en.png)
+
+## Why?
+
+In a cascade ("Messkonzept 8" in Germany) two meters sit one behind the other, and often each has its own supply contract:
+
+```
+grid ── Z1 ──┬── heat pump             → heat pump tariff, energy = Z1 − Z2
+             └── Z2 ──┬── PV, battery
+                      └── household    → household tariff, energy = Z2
+```
+
+Home Assistant's Energy dashboard knows one price per grid connection. This card calculates with both – and only needs the meter readings you already have.
+
+## What it shows
+
+- **Electricity costs** for the period, split into heat pump, household and standing charges, each with energy and price.
+- **Refunds** as rows of their own: power somebody else pays for, such as an employer for the company car's wallbox.
+- **What PV contributed:** self-consumed power in the household, own power used by the heat pump, and the feed-in, each in kilowatt hours and money.
+- **History as bars:** costs per hour, day or month, stacked by tariff.
+- **Key figures:** real price per kilowatt hour (everything paid divided by the grid import), costs without PV, the bottom line.
+- A **switch** for day / month / year and arrows to browse earlier periods.
+- Tapping a row opens the history of the related meter.
+- German and English, following the language set in Home Assistant.
+- A visual editor – no YAML required.
+
+## Requirements
+
+The card reads from Home Assistant's **long-term statistics**. Every meter must therefore be a sensor with `state_class: total` or `total_increasing` – the same condition as for the Energy dashboard. It needs meter readings, not momentary power:
+
+| Register | Used for |
+|---|---|
+| Z1 import | total grid import |
+| Z1 export | feed-in to the grid |
+| Z2 import | grid power used by the household |
+| Z2 export | surplus leaving the household through Z2 |
+| PV production | self-consumed power |
+
+Z1 import and Z2 import alone are enough for the cost side; the other three are only needed for the PV side.
+
+## Installation
+
+### Marketplace (Home Assistant 2026.11 and later) or HACS
+
+[![Open in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=orohde&repository=messkonzept8-cost-card&category=plugin)
+
+1. Open **Settings → Marketplace** (older versions: HACS).
+2. Choose **Add from link** (HACS: *Custom repositories*) and enter `orohde/messkonzept8-cost-card`, type *Dashboard*.
+3. Install **Messkonzept 8 Cost Card** and reload the browser.
+
+### By hand
+
+1. Copy `messkonzept8-cost-card.js` to `/config/www/`.
+2. Under **Settings → Dashboards → Resources** add `/local/messkonzept8-cost-card.js?v=1` as a *JavaScript module*.
+3. Increase the number after `?v=` after every update, otherwise the browser keeps the old file for up to a month.
+
+Then add the **Messkonzept 8 – Costs** card to a dashboard. In a sections view it looks best in a section spanning two columns; from about 620 px, costs and PV sit side by side.
+
+## Configuration
+
+Everything can be set in the visual editor. As YAML:
+
+```yaml
+type: custom:messkonzept8-cost-card
+period: month                              # day, month or year when opened
+z1:
+  import: sensor.z1_import                 # meter reading in kWh
+  export: sensor.z1_export
+z2:
+  import: sensor.z2_import
+  export: sensor.z2_export
+heat_pump:
+  supplier: Supplier A                     # optional, shown next to the name
+  price_entity: input_number.price_hp      # energy price from a helper …
+  base_fee: 9.50                           # standing charge per month
+household:
+  supplier: Supplier B
+  price: 0.329                             # … or as a fixed number per kWh
+  base_fee: 13.90
+  yearly_fee: 48                           # e.g. metering
+feed_in:
+  price: 0.0786                            # compensation per kWh
+pv:
+  energy: sensor.pv_production
+refunds:                                   # optional, as many as needed
+  - name: Company car wallbox
+    energy: sensor.wallbox_energy          # meter reading in kWh
+    price: 0.31                            # refund per kWh
+    icon: mdi:ev-station
+```
+
+### Prices
+
+Every price can be a **fixed number** or come from a **sensor or helper** (`…_entity`). The latter is more convenient: when the price changes, adjusting the helper is enough.
+
+- Fixed numbers are in the main currency per kWh, so `0.329` for 32.9 ct.
+- For sensors and helpers the unit decides: `ct/kWh` is divided by 100, everything else counts as main currency per kWh.
+
+### Existing cost counters
+
+The card calculates energy × **today's** price. Across a price change this is no longer exact. If you already have cost counters – for example those the Energy dashboard creates per grid source (`sensor.…_cost`, `sensor.…_compensation`) – you can enter them; the card then uses their statistics instead of calculating:
+
+| Option | Replaces |
+|---|---|
+| `heat_pump.cost`, `household.cost` | energy × the tariff's energy price |
+| `feed_in.compensation` | feed-in × compensation |
+| `fees.entity` | the prorated standing charges of both tariffs |
+| `amount` in a refund | refunded energy × rate |
+
+### All options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `title` | – | Title |
+| `period` | `month` | Period when opened: `day`, `month`, `year` |
+| `z1.import`, `z1.export` | – | Registers at the grid connection |
+| `z2.import`, `z2.export` | – | Registers at the household meter |
+| `heat_pump.*`, `household.*` | | `name`, `supplier`, `icon`, `price` / `price_entity`, `base_fee` / `base_fee_entity`, `yearly_fee` / `yearly_fee_entity`, `cost` |
+| `feed_in.*` | | `name`, `price` / `price_entity`, `compensation` |
+| `pv.energy` | – | Meter reading of the PV production |
+| `fees.name`, `fees.entity` | `Standing charges` | Name of the row; existing counter for all fixed costs |
+| `refunds` | `[]` | List of `name`, `energy`, `price` / `price_entity`, `amount`, `icon` |
+| `show_pv` | `true` | Show the PV side |
+| `show_chart` | `true` | Show the bars |
+| `show_stats` | `true` | Show the key figures |
+| `currency` | as in Home Assistant | Currency, e.g. `EUR` |
+| `colors` | | `heat_pump`, `household`, `fees`, `pv`, `export`, `refund` as hex values |
+
+## How it is calculated
+
+For the selected period the card fetches the **increase** of every register from the long-term statistics (the same source as the Energy dashboard, accurate to five minutes). From that:
+
+**Grid power per tariff**
+
+- Household = Z2 import.
+- Heat pump = Z1 import − Z2 import. Everything that enters the house through Z2 has passed Z1 first; the rest of Z1 stayed with the heat pump.
+- Costs = energy × the tariff's energy price (or the existing cost counter).
+
+**Standing charges**
+
+- Monthly charge plus one twelfth of the yearly costs, for both tariffs together, times the elapsed time in months. On the 15th of a 30-day month half of it is shown, at the end of the month the full amount.
+
+**Refunds**
+
+- Refund = increase of the given meter × rate per kWh (or the existing refund counter). The row appears with a minus below the costs. The large "paid" figure remains what the suppliers charge; refunds are only deducted in the bottom line.
+
+**What PV contributed**
+
+- Feed-in = Z1 export, times the compensation.
+- Heat pump from own power = Z2 export − Z1 export. What the household pushes back through Z2 and does not arrive at the grid connection was used by the heat pump. Saving = this energy × the heat pump's energy price.
+- Self-consumed in the household = PV production − Z2 export. Saving = this energy × the household's energy price.
+- Benefit = both savings + feed-in revenue.
+
+**Key figures**
+
+- Real price = everything paid (energy prices + standing charges) ÷ Z1 import.
+- Without PV = paid + savings. This is what the same consumption would have cost from the grid.
+- Bottom line = paid − refunds − feed-in revenue.
+
+A few honest remarks:
+
+- The saving is a calculation, not a measurement: it assumes the self-consumed power would otherwise have come from the grid at today's energy price.
+- With a battery, "self-consumed in the household" includes what is lost while charging and discharging – PV produced it, and it never left the household.
+- If a meter only has statistics from the middle of the period – because it is new, for example – the card calculates **all** meters from that day on and says so. Otherwise a full year of PV production would be set against three months of meter readings. Refunds are exempt: a wallbox may be younger than the rest.
+- If a meter only counts whole kilowatt hours, short periods (hours, single days) jump accordingly.
+- The bars only show the energy prices; the standing charges would be the same base on every day.
+- Day and month boundaries are those of the browser's clock. If it runs in a different time zone than Home Assistant, the bars shift.
+
+## Notes
+
+- The card loads when opened and then every five minutes; Home Assistant itself updates the statistics every five minutes.
+- It has no dependencies and needs no build step: a single JavaScript file.
+
+## License
+
+MIT – see [LICENSE](LICENSE).

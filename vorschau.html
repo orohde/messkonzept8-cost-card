@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Messkonzept-8-Kostenkarte – Vorschau</title>
+<style>
+  :root {
+    --primary-text-color: #e1e1e1;
+    --secondary-text-color: #9b9b9b;
+    --card-background-color: #1c1c1c;
+    --secondary-background-color: #282828;
+    --divider-color: rgba(255, 255, 255, 0.14);
+    --primary-color: #03a9f4;
+  }
+  body { margin: 0; padding: 24px; background: #111; color: var(--primary-text-color); font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 1.15rem; font-weight: 500; margin: 0 0 4px; }
+  p.note { color: var(--secondary-text-color); margin: 0 0 18px; font-size: 0.9rem; max-width: 60em; }
+  .layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .card { width: 420px; max-width: 100%; }
+  .card.wide { width: 860px; }
+</style>
+</head>
+<body>
+<h1>Messkonzept-8-Kostenkarte – Vorschau mit erfundenen Werten</h1>
+<p class="note">Die Seite ersetzt Home Assistant nur für die Optik: Zählerstände, Preise und Lieferanten sind ausgedacht, die Symbole vereinfacht gezeichnet. Mit ‹ lässt sich in frühere Tage, Monate und Jahre blättern – im Sommer sieht die Rechnung ganz anders aus. <code>?lang=en</code> zeigt die englische Fassung.</p>
+
+<div class="layout">
+  <div class="card wide"><messkonzept8-cost-card id="card1"></messkonzept8-cost-card></div>
+  <div class="card"><messkonzept8-cost-card id="card2"></messkonzept8-cost-card></div>
+</div>
+
+<script>
+  /* Platzhalter für die Bausteine, die sonst Home Assistant liefert */
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        "<style>:host{display:block;background:var(--card-background-color);border:1px solid #2a2a2a;border-radius:12px}</style><slot></slot>";
+    }
+  });
+
+  const ICONS = {
+    "solar-power": '<path d="M4.5 11h15l2 9h-19zM9 11l-1 9M15 11l1 9M3.3 15.5h17.4M12 3v3M6.5 4.5 8 6.6M17.5 4.5 16 6.6"/>',
+    "home-lightning-bolt": '<path d="m3 11.5 9-8 9 8M5.5 9.5V20h13V9.5M12.8 11 10 15h4l-2.8 4"/>',
+    "heat-pump": '<path d="M3 5h18v14H3zM16 9h3M16 12h3M16 15h3"/><circle cx="9.5" cy="12" r="4"/><path d="M9.5 8v8M5.5 12h8"/>',
+    "transmission-tower-export": '<path d="M9 2 5 22M9 2l4 20M3 8h12M4.6 13h8.8M15 16h6M18.5 13l3 3-3 3"/>',
+    "ev-station": '<path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M4 21h12M15 11h2a2 2 0 0 1 2 2v4a1.5 1.5 0 0 0 3 0V9l-3-3M11 7.5 8 12.5h4l-3 5"/>',
+    "cash-clock": '<path d="M2 6h15v9H2zM5 6a3 3 0 0 1-3 3M14 6a3 3 0 0 0 3 3"/><circle cx="9.5" cy="10.5" r="2"/><circle cx="18" cy="17.5" r="4"/><path d="M18 15.5v2l1.4 1"/>',
+  };
+  customElements.define("ha-icon", class extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    connectedCallback() { this._draw(); }
+    attributeChangedCallback() { this._draw(); }
+    _draw() {
+      const name = (this.getAttribute("icon") || "").replace("mdi:", "");
+      const body = ICONS[name] || ICONS["cash-clock"];
+      this.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+        style="width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);display:block">${body}</svg>`;
+    }
+  });
+</script>
+<script src="messkonzept8-cost-card.js"></script>
+<script>
+  const EN = new URLSearchParams(location.search).get("lang") === "en";
+  const CONFIG = {
+    type: "custom:messkonzept8-cost-card",
+    z1: { import: "sensor.z1_bezug", export: "sensor.z1_einspeisung" },
+    z2: { import: "sensor.z2_bezug", export: "sensor.z2_ruecklieferung" },
+    heat_pump: { supplier: EN ? "Supplier A" : "Lieferant A", price_entity: "input_number.preis_waermepumpe", base_fee: 9.5 },
+    household: { supplier: EN ? "Supplier B" : "Lieferant B", price: 0.329, base_fee: 13.9, yearly_fee: 48 },
+    feed_in: { price: 0.0786 },
+    pv: { energy: "sensor.pv_erzeugung" },
+    refunds: [{ name: EN ? "Company car wallbox" : "Ladebox Dienstwagen", energy: "sensor.ladebox_energie", price: 0.31, icon: "mdi:ev-station" }],
+  };
+
+  /* Erfundene Anlage: je Stunde Verbrauch von Wärmepumpe und Haushalt und PV-Ertrag, daraus die vier Zählerwerke */
+  function noise(n) {
+    const x = Math.sin(n * 12.9898) * 43758.5453;
+    return x - Math.floor(x);
+  }
+  function hour(ms) {
+    const d = new Date(ms);
+    const doy = Math.floor((d - new Date(d.getFullYear(), 0, 1)) / 86400000);
+    const h = d.getHours();
+    const season = Math.cos(((doy - 15) / 365) * 2 * Math.PI);          /* +1 Januar, −1 Juli */
+    const dayKey = d.getFullYear() * 400 + doy;
+    const cold = Math.max(0, 0.5 + 0.5 * season + (noise(dayKey) - 0.5) * 0.35);
+    const wp = 0.12 + cold * (1.9 + 0.5 * Math.cos(((h - 5) / 24) * 2 * Math.PI)) + (h === 4 || h === 16 ? 0.5 : 0);
+    const hh = 0.25 + (h >= 6 && h < 9 ? 0.45 : 0) + (h >= 17 && h < 22 ? 0.75 : 0) + noise(dayKey * 24 + h) * 0.25
+             + 0;
+    const car = noise(dayKey + 7) > 0.72 && h >= 19 && h < 23 ? 2.6 : 0;   /* an manchen Abenden lädt ein Auto */
+    const light = Math.max(0, Math.sin(((h - 6.5 - 1.5 * season) / (11 - 3.5 * season)) * Math.PI));
+    const pv = light * (5.6 - 4.6 * season) * (0.25 + 0.75 * noise(dayKey + 3)) * (0.5 - 0.5 * season + 0.35);
+    const net = hh + car - pv;
+    const z2i = Math.max(0, net);
+    const z2e = Math.max(0, -net);
+    const own = Math.min(wp, z2e);
+    return { "sensor.z2_bezug": z2i, "sensor.z2_ruecklieferung": z2e, "sensor.z1_bezug": z2i + wp - own, "sensor.z1_einspeisung": z2e - own, "sensor.pv_erzeugung": pv, "sensor.ladebox_energie": car };
+  }
+  function sum(id, start, end) {
+    const stop = Math.min(end, Date.now());
+    let total = 0;
+    for (let t = start; t < stop; t += 3600000) total += (hour(t)[id] || 0) * Math.min(1, (stop - t) / 3600000);
+    return total;
+  }
+  function range(period, offset) {
+    const n = new Date();
+    if (period === "day") return [new Date(n.getFullYear(), n.getMonth(), n.getDate() + offset), new Date(n.getFullYear(), n.getMonth(), n.getDate() + offset + 1)];
+    if (period === "year") return [new Date(n.getFullYear() + offset, 0, 1), new Date(n.getFullYear() + offset + 1, 0, 1)];
+    return [new Date(n.getFullYear(), n.getMonth() + offset, 1), new Date(n.getFullYear(), n.getMonth() + offset + 1, 1)];
+  }
+
+  const hass = {
+    locale: { language: EN ? "en" : "de" },
+    config: { currency: "EUR" },
+    states: {
+      "input_number.preis_waermepumpe": { state: "23.9", attributes: { unit_of_measurement: "ct/kWh" } },
+    },
+    async callWS(msg) {
+      if (msg.type === "recorder/statistic_during_period") {
+        const [s, e] = range(msg.calendar.period, msg.calendar.offset || 0);
+        return { change: sum(msg.statistic_id, s.getTime(), e.getTime()) };
+      }
+      if (msg.type === "recorder/statistics_during_period") {
+        const out = {};
+        const s = new Date(msg.start_time);
+        const e = new Date(msg.end_time);
+        for (const id of msg.statistic_ids) {
+          out[id] = [];
+          let cur = new Date(s);
+          while (cur < e && cur.getTime() < Date.now()) {
+            const next = msg.period === "hour" ? new Date(cur.getTime() + 3600000)
+                       : msg.period === "day" ? new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1)
+                       : new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+            out[id].push({ start: cur.getTime(), end: next.getTime(), change: sum(id, cur.getTime(), next.getTime()) });
+            cur = next;
+          }
+        }
+        return out;
+      }
+      return null;
+    },
+  };
+
+  const cards = [document.getElementById("card1"), document.getElementById("card2")];
+  cards[0].setConfig({ ...CONFIG, title: EN ? "Electricity costs" : "Stromkosten" });
+  cards[1].setConfig({ ...CONFIG, period: "day" });
+  cards.forEach((card) => (card.hass = hass));
+  window.__hass = hass;
+
+  /* ?bild=1 zeigt nur die breite Karte, für Bildschirmfotos */
+  if (new URLSearchParams(location.search).get("bild")) {
+    document.querySelectorAll("h1, p.note, .card:not(.wide)").forEach((el) => el.remove());
+    document.body.style.padding = "16px";
+    document.querySelector(".card.wide").style.width = "100%";
+  }
+</script>
+</body>
+</html>
