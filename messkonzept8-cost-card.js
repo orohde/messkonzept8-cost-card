@@ -14,7 +14,7 @@
  * License: MIT
  */
 
-const VERSION = "2026.12.03";
+const VERSION = "2026.12.04";
 
 const PERIODS = ["day", "month", "year"];
 const REFRESH_MS = 5 * 60 * 1000;
@@ -173,6 +173,7 @@ function merge(config, lang) {
   for (const key of ["z1", "z2", "heat_pump", "household", "feed_in", "pv", "fees", "colors"]) {
     c[key] = { ...DEFAULTS[key], ...(config[key] || {}) };
   }
+  c.colors = hexColors(c.colors, DEFAULTS.colors);
   for (const key of ["heat_pump", "household", "feed_in", "fees"]) {
     if (!c[key].name) c[key].name = tx[key];
   }
@@ -180,6 +181,18 @@ function merge(config, lang) {
   if (!PERIODS.includes(c.period)) c.period = DEFAULTS.period;
   c.tx = tx;
   return c;
+}
+
+/* Farben landen in style-Attributen: nur Hex-Werte zulassen, sonst Standard */
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const isHex = (v) => typeof v === "string" && HEX.test(v);
+function hexColors(colors, defaults) {
+  const out = {};
+  for (const [k, v] of Object.entries(colors || {})) {
+    if (isHex(v)) out[k] = v;
+    else if (defaults[k] !== undefined) out[k] = defaults[k];
+  }
+  return out;
 }
 
 function esc(text) {
