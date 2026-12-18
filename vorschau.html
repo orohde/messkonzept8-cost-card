@@ -68,9 +68,17 @@
     z1: { import: "sensor.z1_bezug", export: "sensor.z1_einspeisung" },
     z2: { import: "sensor.z2_bezug", export: "sensor.z2_ruecklieferung" },
     heat_pump: { supplier: EN ? "Supplier A" : "Lieferant A", price_entity: "input_number.preis_waermepumpe", base_fee: 9.5 },
-    household: { supplier: EN ? "Supplier B" : "Lieferant B", price: 0.329, base_fee: 13.9, yearly_fee: 48 },
+    household: {
+      supplier: EN ? "Supplier B" : "Lieferant B", price: 0.329, base_fee: 13.9, yearly_fee: 48,
+      prices: [
+        { from: "2024-01-01", price: 0.312, base_fee: 12.9, yearly_fee: 48 },
+        { from: "2026-07-01", price: 0.329, base_fee: 13.9, yearly_fee: 48 },
+      ],
+    },
     feed_in: { price: 0.0786 },
     pv: { energy: "sensor.pv_erzeugung" },
+    credits: [{ name: EN ? "Sign-up bonus" : "Neukundenbonus", date: "2026-07-15", amount: 75 }],
+    show_forecast: true,
     refunds: [{ name: EN ? "Company car wallbox" : "Ladebox Dienstwagen", energy: "sensor.ladebox_energie", price: 0.31, icon: "mdi:ev-station" }],
   };
 

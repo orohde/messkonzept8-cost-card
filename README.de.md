@@ -25,6 +25,11 @@ Das Energie-Dashboard von Home Assistant kennt je Netzanschluss nur einen Preis.
 - **Was die PV gebracht hat:** selbst genutzter Strom im Haushalt, eigener Strom in der Wärmepumpe und die Einspeisung, jeweils in Kilowattstunden und Geld.
 - **Verlauf als Balken:** Kosten je Stunde, Tag oder Monat, gestapelt nach Tarif.
 - **Kennzahlen:** echter Preis je Kilowattstunde (alles Bezahlte geteilt durch den Netzbezug), Kosten ohne PV, Ergebnis unterm Strich.
+- **Preisverlauf:** Preise mit „gültig ab“, damit eine Preisänderung oder ein neuer Lieferant für jeden Tag richtig gerechnet wird – auch Monate und Jahre rückwirkend.
+- **Vergleich mit dem Vorjahr** für Monate und Jahre: als Kennzahl („Vorjahr bis heute“) und als Strich an jedem Balken.
+- **Gutschriften** wie ein Neukundenbonus als eigene Zeilen.
+- **Zählerprüfung:** unplausible Sprünge (ein Zähler fällt kurz auf 0 und springt zurück) werden nicht mitgerechnet und genannt; ein Zähler, der keine Werte mehr liefert, wird gemeldet.
+- Auf Wunsch eine **Hochrechnung** bis Monats- oder Jahresende – nach dem Verlauf des Vorjahres, wo es eines gibt.
 - **Umschalter** Tag / Monat / Jahr und Pfeile zum Blättern in frühere Zeiträume.
 - Ein Tipp auf eine Zeile öffnet den Verlauf des zugehörigen Zählers.
 - Deutsch und Englisch, je nach Sprache in Home Assistant.
@@ -93,6 +98,10 @@ refunds:                                   # freiwillig, beliebig viele
     energy: sensor.ladebox_energie         # Zählerstand in kWh
     price: 0.31                            # Erstattung je kWh
     icon: mdi:ev-station
+credits:                                   # freiwillig: einmalige Gutschriften
+  - name: Neukundenbonus
+    date: "2026-03-01"
+    amount: 75
 ```
 
 ### Preise
@@ -102,9 +111,31 @@ Jeder Preis kann eine **feste Zahl** sein oder aus einem **Sensor oder Helfer** 
 - Feste Zahlen stehen in der Hauptwährung je kWh, also `0.329` für 32,9 ct.
 - Bei Sensoren und Helfern zählt die Einheit: `ct/kWh` wird durch 100 geteilt, alles andere gilt als Hauptwährung je kWh.
 
+### Preisverlauf
+
+Ändert sich ein Preis – oder der Lieferant –, trägt man die Preise mit dem Tag ein, ab dem sie gelten. Dann nimmt die Karte für jede Stunde bzw. jeden Tag den richtigen Preis, auch für vergangene Zeiträume:
+
+```yaml
+household:
+  supplier: Lieferant B
+  prices:
+    - from: "2025-09-13"
+      price: 0.23
+      base_fee: 16.29
+    - from: "2026-12-01"                   # neuer Lieferant
+      price: 0.3314
+      base_fee: 14.02
+```
+
+- Ein Eintrag gilt ab seinem Tag bis zum nächsten; der jüngste gilt, bis ein neuer dazukommt. Künftige Preise kann man schon vorher eintragen.
+- Jeder Eintrag darf `price`, `base_fee` und `yearly_fee` enthalten; was fehlt, kommt aus dem Eintrag davor.
+- Vor dem ersten Eintrag gelten `price` / `price_entity` und die übrigen einfachen Schalter.
+- Auch `feed_in` kennt einen Preisverlauf (nur `price`).
+- Der Preis neben einer Zeile ist der Durchschnitt im Zeitraum, gewichtet nach Menge.
+
 ### Fertige Kostenzähler
 
-Die Karte rechnet Menge × **heutigen** Preis. Über einen Preiswechsel hinweg stimmt das nicht mehr ganz. Wer schon Kostenzähler hat – etwa die, die das Energie-Dashboard je Netzquelle anlegt (`sensor.…_cost`, `sensor.…_compensation`) –, kann sie eintragen; dann nimmt die Karte deren Statistik und rechnet nicht selbst:
+Ohne Preisverlauf rechnet die Karte Menge × **heutigen** Preis. Wer schon Kostenzähler hat – etwa die, die das Energie-Dashboard je Netzquelle anlegt (`sensor.…_cost`, `sensor.…_compensation`) –, kann sie eintragen; dann nimmt die Karte deren Statistik und rechnet nicht selbst:
 
 | Schalter | Ersetzt |
 |---|---|
@@ -125,10 +156,16 @@ Die Karte rechnet Menge × **heutigen** Preis. Über einen Preiswechsel hinweg s
 | `feed_in.*` | | `name`, `price` / `price_entity`, `compensation` |
 | `pv.energy` | – | Zählerstand der PV-Erzeugung |
 | `fees.name`, `fees.entity` | `Grundpreise` | Bezeichnung der Zeile; fertiger Zähler für alle festen Kosten |
+| `heat_pump.prices`, `household.prices` | `[]` | Preisverlauf: Liste aus `from`, `price`, `base_fee`, `yearly_fee` |
+| `feed_in.prices` | `[]` | Preisverlauf der Vergütung: Liste aus `from`, `price` |
 | `refunds` | `[]` | Liste aus `name`, `energy`, `price` / `price_entity`, `amount`, `icon` |
+| `credits` | `[]` | Liste aus `name`, `date`, `amount`, `icon` |
 | `show_pv` | `true` | PV-Seite zeigen |
 | `show_chart` | `true` | Balken zeigen |
 | `show_stats` | `true` | Kennzahlen zeigen |
+| `show_compare` | `true` | Monate und Jahre mit dem Vorjahr vergleichen |
+| `show_forecast` | `false` | Hochrechnung bis Ende des laufenden Monats bzw. Jahres |
+| `max_power` | `60` | Größte plausible Leistung in kW; darüber gilt ein Zählerwert als Sprung |
 | `currency` | wie in Home Assistant | Währung, z. B. `EUR` |
 | `colors` | | `heat_pump`, `household`, `fees`, `pv`, `export`, `refund` als Hex-Werte |
 
@@ -140,11 +177,15 @@ Für den gewählten Zeitraum holt die Karte von jedem Zählerwerk die **Zunahme*
 
 - Haushalt = Z2 Bezug.
 - Wärmepumpe = Z1 Bezug − Z2 Bezug. Alles, was über Z2 ins Haus geht, ist vorher durch Z1 gelaufen; der Rest von Z1 blieb bei der Wärmepumpe.
-- Kosten = Menge × Arbeitspreis des Tarifs (oder der fertige Kostenzähler).
+- Kosten = Menge × Arbeitspreis des Tarifs (oder der fertige Kostenzähler). Mit Preisverlauf bekommt jede Stunde bzw. jeder Tag den Preis, der damals galt.
 
 **Grundpreise**
 
-- Grundpreis je Monat plus ein Zwölftel der Jahreskosten, für beide Tarife zusammen, mal die vergangene Zeit in Monaten. Am 15. eines 30-Tage-Monats steht also die Hälfte da, am Monatsende der volle Betrag.
+- Grundpreis je Monat plus ein Zwölftel der Jahreskosten, für beide Tarife zusammen, Tag für Tag: Jeder Tag bekommt seinen Anteil am Monat. Am 15. eines 30-Tage-Monats steht also die Hälfte da, am Monatsende der volle Betrag. Ein Preiswechsel mitten im Monat wird berücksichtigt.
+
+**Gutschriften**
+
+- Eine Gutschrift zählt in dem Zeitraum, in dem ihr Datum liegt. Sie steht mit Minus unter den Kosten und senkt den echten Preis und das Ergebnis unterm Strich, nicht aber „bezahlt“.
 
 **Erstattungen**
 
@@ -159,13 +200,28 @@ Für den gewählten Zeitraum holt die Karte von jedem Zählerwerk die **Zunahme*
 
 **Kennzahlen**
 
-- Echter Preis = alles Bezahlte (Arbeitspreise + Grundpreise) ÷ Z1 Bezug.
+- Echter Preis = (alles Bezahlte − Gutschriften) ÷ Z1 Bezug.
 - Ohne PV = Bezahltes + Ersparnis. So viel hätte derselbe Verbrauch aus dem Netz gekostet.
-- Unterm Strich = Bezahltes − Erstattungen − Erlös der Einspeisung.
+- Unterm Strich = Bezahltes − Erstattungen − Gutschriften − Erlös der Einspeisung.
+
+**Vorjahr**
+
+- Monate und Jahre werden mit demselben Zeitraum ein Jahr früher verglichen; der laufende Zeitraum bis zum selben Tag und zur selben Uhrzeit („Vorjahr bis heute“). Die Vorjahreskosten rechnet die Karte genauso, mit den Preisen von damals.
+- Der Vergleich erscheint nur, wenn die Netzzähler im Vorjahr schon den ganzen Zeitraum gezählt haben. Der Strich an jedem Balken zeigt die Vorjahreskosten dieser Stunde, dieses Tages oder Monats.
+
+**Hochrechnung** (`show_forecast: true`)
+
+- Bisher bezahlt + was im Vorjahr nach dem heutigen Tag noch kam, zu den Preisen, die dann gelten + die restlichen Grundpreise.
+- Ohne Vorjahresdaten rechnet die Karte linear aus dem vergangenen Anteil des Zeitraums hoch und schreibt das dazu.
+
+**Zählerprüfung**
+
+- Ein Wert über `max_power` × Länge des Abschnitts (60 kW für eine Stunde, für einen Tag das 24-Fache; bei Kostenzählern das Doppelte in Geld) oder ein Rückgang um mehr als 1 kWh gilt als Sprung. Der Abschnitt fällt heraus – aus den Balken und aus den Summen –, und die Karte nennt Zähler, Tag und Wert. Der echte Verbrauch dieses Abschnitts lässt sich vom Sprung nicht trennen und fehlt deshalb mit.
+- Im laufenden Zeitraum meldet die Karte einen Zähler, der seit mehr als drei Stunden (Tagesansicht) bzw. zwei Tagen (Monat und Jahr) keine Werte liefert.
 
 Ein paar ehrliche Anmerkungen:
 
-- Die Ersparnis ist eine Rechnung, keine Messung: Sie unterstellt, dass der selbst genutzte Strom sonst zum heutigen Arbeitspreis aus dem Netz gekommen wäre.
+- Die Ersparnis ist eine Rechnung, keine Messung: Sie unterstellt, dass der selbst genutzte Strom sonst zum damals gültigen Arbeitspreis aus dem Netz gekommen wäre (ohne Preisverlauf: zum heutigen).
 - Mit Batterie zählt zu „im Haushalt selbst genutzt“ auch, was beim Laden und Entladen verloren geht – die PV hat es erzeugt, und es hat den Haushalt nie verlassen.
 - Hat ein Zähler erst ab der Mitte des Zeitraums Statistik – etwa weil er neu ist –, rechnet die Karte für **alle** Zähler erst ab diesem Tag und schreibt das dazu. Sonst würde ein ganzes Jahr PV-Ertrag gegen drei Monate Zählerstand gerechnet. Erstattungen sind davon ausgenommen: Eine Ladebox darf jünger sein als der Rest.
 - Zählt ein Zähler nur in ganzen Kilowattstunden, springen kleine Zeiträume (Stunden, einzelne Tage) entsprechend.

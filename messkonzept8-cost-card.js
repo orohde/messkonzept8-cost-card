@@ -14,10 +14,12 @@
  * License: MIT
  */
 
-const VERSION = "2026.12.04";
+const VERSION = "2026.12.05";
 
 const PERIODS = ["day", "month", "year"];
 const REFRESH_MS = 5 * 60 * 1000;
+const DAY = 86400000;
+const toMs = (v) => (typeof v === "number" ? v : Date.parse(v));
 
 const DEFAULTS = {
   title: "",
@@ -26,6 +28,9 @@ const DEFAULTS = {
   show_pv: true,
   show_chart: true,
   show_stats: true,
+  show_compare: true,
+  show_forecast: false,
+  max_power: 60,
   z1: {},
   z2: {},
   heat_pump: { icon: "mdi:heat-pump" },
@@ -34,6 +39,7 @@ const DEFAULTS = {
   pv: { icon: "mdi:solar-power" },
   fees: { icon: "mdi:cash-clock" },
   refunds: [],
+  credits: [],
   colors: {
     heat_pump: "#a45fd6",
     household: "#5fb4e8",
@@ -58,6 +64,14 @@ const I18N = {
     chart_note: "Arbeitspreise, ohne Grundpreise",
     loading: "Lade Statistik …",
     since: "Nicht alle Zähler haben für den ganzen Zeitraum Statistik – gerechnet ist ab {date}.",
+    jump: "Unplausibler Sprung bei {name} am {date} ({value}) – nicht mitgerechnet.",
+    stale: "{name} liefert seit {date} keine Werte.",
+    stale_none: "{name} liefert im Zeitraum keine Werte.",
+    credit: "Gutschrift",
+    stat_last_year: "Vorjahr", stat_last_year_now: "Vorjahr bis heute",
+    stat_forecast_month: "Hochrechnung Monat", stat_forecast_year: "Hochrechnung Jahr",
+    forecast_ly: "nach Vorjahr", forecast_lin: "linear",
+    chart_ly: "Strich = Vorjahr",
     prev: "Zurück", next: "Weiter",
     config_missing: "Konfiguration fehlt",
     description: "Stromkosten einer Zählerkaskade mit zwei Tarifen (Messkonzept 8): Wärmepumpe, Haushalt, PV-Ersparnis und Einspeisung je Tag, Monat oder Jahr.",
@@ -83,7 +97,17 @@ const I18N = {
       show_pv: "PV-Ersparnis und Einspeisung zeigen",
       show_chart: "Verlauf als Balken zeigen",
       show_stats: "Kennzahlen zeigen",
+      show_compare: "Mit dem Vorjahr vergleichen (Monat und Jahr)",
+      show_forecast: "Hochrechnung bis Monats- bzw. Jahresende zeigen",
+      max_power: "Größte plausible Leistung in kW (darüber gilt ein Wert als Zählersprung)",
+      prices: "Preisverlauf: Preise mit „gültig ab“ (haben Vorrang)",
+      credits: "Gutschriften, etwa ein Neukundenbonus",
     },
+    fields: {
+      from: "Gültig ab", price: "Arbeitspreis je kWh (z. B. 0,3314)", base_fee: "Grundpreis je Monat", yearly_fee: "Weitere Kosten je Jahr",
+      name: "Bezeichnung", date: "Datum", amount: "Betrag", icon: "Symbol",
+    },
+    sec_credits: "Gutschriften",
     sec_z1: "Zähler Z1 (Netzanschluss)",
     sec_z2: "Zähler Z2 (Haushalt, dahinter PV und Batterie)",
     sec_heat_pump: "Tarif Wärmepumpe (Z1 − Z2)",
@@ -115,6 +139,14 @@ const I18N = {
     chart_note: "Energy prices, without standing charges",
     loading: "Loading statistics …",
     since: "Not all meters have statistics for the whole period – calculated from {date}.",
+    jump: "Implausible jump of {name} on {date} ({value}) – left out.",
+    stale: "{name} has delivered no values since {date}.",
+    stale_none: "{name} delivers no values in this period.",
+    credit: "Credit",
+    stat_last_year: "Last year", stat_last_year_now: "Last year to date",
+    stat_forecast_month: "Month forecast", stat_forecast_year: "Year forecast",
+    forecast_ly: "from last year", forecast_lin: "linear",
+    chart_ly: "Line = last year",
     prev: "Back", next: "Forward",
     config_missing: "Configuration missing",
     description: "Electricity costs for a two-meter cascade with two tariffs: heat pump, household, PV savings and feed-in per day, month or year.",
@@ -140,7 +172,17 @@ const I18N = {
       show_pv: "Show PV savings and feed-in",
       show_chart: "Show history as bars",
       show_stats: "Show key figures",
+      show_compare: "Compare with last year (month and year)",
+      show_forecast: "Show a forecast to the end of the month or year",
+      max_power: "Largest plausible power in kW (above it a value counts as a meter jump)",
+      prices: "Price history: prices with “valid from” (take precedence)",
+      credits: "Credits, e.g. a sign-up bonus",
     },
+    fields: {
+      from: "Valid from", price: "Energy price per kWh (e.g. 0.3314)", base_fee: "Standing charge per month", yearly_fee: "Further costs per year",
+      name: "Name", date: "Date", amount: "Amount", icon: "Icon",
+    },
+    sec_credits: "Credits",
     sec_z1: "Meter Z1 (grid connection)",
     sec_z2: "Meter Z2 (household, with PV and battery behind it)",
     sec_heat_pump: "Heat pump tariff (Z1 − Z2)",
@@ -177,7 +219,14 @@ function merge(config, lang) {
   for (const key of ["heat_pump", "household", "feed_in", "fees"]) {
     if (!c[key].name) c[key].name = tx[key];
   }
+  for (const key of ["heat_pump", "household", "feed_in"]) c[key].prices = history(c[key].prices);
   c.refunds = (Array.isArray(config.refunds) ? config.refunds : []).filter((x) => x && typeof x === "object");
+  c.credits = (Array.isArray(config.credits) ? config.credits : [])
+    .filter((x) => x && typeof x === "object")
+    .map((x) => ({ ...x, at: parseDay(x.date), amount: Number(x.amount) }))
+    .filter((x) => x.at && Number.isFinite(x.amount));
+  const maxPower = Number(c.max_power);
+  c.max_power = Number.isFinite(maxPower) && maxPower > 0 ? maxPower : DEFAULTS.max_power;
   if (!PERIODS.includes(c.period)) c.period = DEFAULTS.period;
   c.tx = tx;
   return c;
@@ -211,19 +260,28 @@ function rangeOf(period, offset, now = new Date()) {
   return { start, end, buckets: Math.round((end - start) / 86400000) };
 }
 
-/* Wie viele Monate (auch Bruchteile) liegen zwischen zwei Zeitpunkten? */
-function monthsBetween(start, end) {
-  let months = 0;
-  let cur = new Date(start.getFullYear(), start.getMonth(), 1);
-  while (cur < end) {
-    const next = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
-    const from = Math.max(cur, start);
-    const to = Math.min(next, end);
-    if (to > from) months += (to - from) / (next - cur);
-    cur = next;
-  }
-  return months;
+/* "2026-12-01" als Mitternacht Ortszeit */
+function parseDay(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v == null ? "" : v));
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
 }
+
+/* Preisverlauf: Einträge mit gültigem „from“, nach Datum sortiert */
+function history(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((e) => e && typeof e === "object")
+    .map((e) => ({ ...e, at: parseDay(e.from) }))
+    .filter((e) => e.at)
+    .sort((a, b) => a.at - b.at);
+}
+
+function shiftYear(date, years) {
+  const d = new Date(date);
+  d.setFullYear(d.getFullYear() + years);
+  return d;
+}
+
+const num = (v) => (v === "" || v == null ? NaN : Number(v));
 
 const STYLE = `
   :host { display: block; }
@@ -268,7 +326,8 @@ const STYLE = `
   .chart { margin-top: 12px; padding: 0 2px; }
   .chart .cap { display: flex; justify-content: space-between; gap: 8px; font-size: 0.75rem; color: var(--secondary-text-color, #9b9b9b); margin-bottom: 4px; }
   .bars { display: flex; align-items: flex-end; gap: 2px; height: 84px; border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.14)); }
-  .bar { flex: 1; min-width: 0; display: flex; flex-direction: column-reverse; height: 100%; }
+  .bar { flex: 1; min-width: 0; display: flex; flex-direction: column-reverse; height: 100%; position: relative; }
+  .bar u { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--primary-text-color, #e1e1e1); opacity: 0.5; pointer-events: none; }
   .bar i { display: block; transition: height 0.6s; }
   .bar i:last-child { border-radius: 3px 3px 0 0; }
   .bar.future { opacity: 0.25; }
@@ -390,30 +449,41 @@ class Messkonzept8CostCard extends HTMLElement {
     if (this._busy) this._render();
 
     /* Erst der Verlauf: Er zeigt auch, ab wann jeder Zähler überhaupt Statistik hat */
-    const coreIds = [...new Set(["z1i", "z1e", "z2i", "z2e", "pv", "wpCost", "hhCost", "comp", "fees"].map((k) => ids[k]).filter(Boolean))];
-    const rows = coreIds.length
-      ? await hass
-          .callWS({
-            type: "recorder/statistics_during_period",
-            start_time: range.start.toISOString(),
-            end_time: range.end.toISOString(),
-            statistic_ids: coreIds,
-            period: period === "day" ? "hour" : "day",
-            types: ["change"],
-            units: { energy: "kWh" },
-          })
-          .catch(() => ({}))
-      : {};
+    const coreKeys = ["z1i", "z1e", "z2i", "z2e", "pv", "wpCost", "hhCost", "comp", "fees"];
+    const coreIds = [...new Set(coreKeys.map((k) => ids[k]).filter(Boolean))];
+    const series = (start, end, statPeriod) =>
+      coreIds.length
+        ? hass
+            .callWS({
+              type: "recorder/statistics_during_period",
+              start_time: start.toISOString(),
+              end_time: end.toISOString(),
+              statistic_ids: coreIds,
+              period: statPeriod,
+              types: ["change"],
+              units: { energy: "kWh" },
+            })
+            .catch(() => null)
+        : Promise.resolve({});
+    const rows = (await series(range.start, range.end, period === "day" ? "hour" : "day")) || {};
     if (token !== this._token) return;
 
     /* Beginnt ein Zähler erst mitten im Zeitraum, zählen alle erst ab dort – sonst würden Äpfel mit Birnen verrechnet */
     let since = range.start.getTime();
     for (const id of coreIds) {
-      const first = ((rows || {})[id] || [])[0];
-      const ms = first ? (typeof first.start === "number" ? first.start : Date.parse(first.start)) : NaN;
+      const first = (rows[id] || [])[0];
+      const ms = first ? toMs(first.start) : NaN;
       if (Number.isFinite(ms) && ms > since) since = ms;
     }
     const partial = since > range.start.getTime();
+
+    /* Zählersprünge aus dem Verlauf nehmen; was ab „since“ lag, auch aus den Summen */
+    const jumps = this._clean(rows, ids, period === "day" ? 1 : 24);
+    const removed = {};
+    for (const j of jumps) if (j.start >= since) removed[j.id] = (removed[j.id] || 0) + j.change;
+    const notes = jumps.map((j) => ({ kind: "jump", ...j }));
+    if (offset === 0) notes.push(...this._stale(rows, ids, range, period));
+
     const span = partial
       ? { fixed_period: { start_time: new Date(since).toISOString(), ...(offset < 0 ? { end_time: range.end.toISOString() } : {}) } }
       : { calendar: { period, offset } };
@@ -428,10 +498,72 @@ class Messkonzept8CostCard extends HTMLElement {
     const values = await Promise.all(keys.map((k) => one(ids[k])));
     if (token !== this._token) return;
     const totals = {};
-    keys.forEach((k, i) => (totals[k] = values[i]));
-    this._data = { period, offset, range, since: partial ? new Date(since) : null, totals, ids, series: rows || {} };
+    keys.forEach((k, i) => {
+      const v = values[i];
+      totals[k] = v != null && removed[ids[k]] ? v - removed[ids[k]] : v;
+    });
+
+    /* Vorjahr: derselbe Monat bzw. das Jahr davor, in Tagen */
+    let ly = null;
+    if (period !== "day" && (c.show_compare || c.show_forecast) && ids.z1i && ids.z2i) {
+      const lyRange = rangeOf(period, offset - (period === "month" ? 12 : 1));
+      const lyRows = await series(lyRange.start, lyRange.end, "day");
+      if (token !== this._token) return;
+      if (lyRows) {
+        this._clean(lyRows, ids, 24);
+        const covers = (id) => {
+          const first = (lyRows[id] || [])[0];
+          const ms = first ? toMs(first.start) : NaN;
+          return Number.isFinite(ms) && ms <= lyRange.start.getTime() + DAY;
+        };
+        if (covers(ids.z1i) && covers(ids.z2i)) {
+          /* Was im Vorjahr noch nicht zählte, fällt weg: Kosten dann aus Menge × Preis, Grundpreise aus der Konfiguration */
+          const use = {};
+          for (const k of coreKeys) if (ids[k] && covers(ids[k])) use[k] = ids[k];
+          ly = { range: lyRange, rows: lyRows, ids: use, cut: offset === 0 ? shiftYear(new Date(), -1) : lyRange.end };
+        }
+      }
+    }
+
+    this._data = { period, offset, range, since: partial ? new Date(since) : null, totals, ids, series: rows, notes, ly };
     this._busy = false;
     this._render();
+  }
+
+  /* Werte, die eine Hausanlage nicht schaffen kann (Zähler fällt kurz auf 0 und springt zurück), auf 0 setzen */
+  _clean(rows, ids, hours) {
+    const money = new Set([ids.wpCost, ids.hhCost, ids.comp, ids.fees].filter(Boolean));
+    const limit = this._config.max_power * hours;
+    const out = [];
+    for (const id of Object.keys(rows || {})) {
+      const max = money.has(id) ? limit * 2 : limit;
+      for (const row of rows[id] || []) {
+        if (!Number.isFinite(row.change)) continue;
+        if (row.change > max || row.change < -1) {
+          out.push({ id, start: toMs(row.start), change: row.change, money: money.has(id) });
+          row.change = 0;
+        }
+      }
+    }
+    return out;
+  }
+
+  /* Zähler, die schon länger nichts mehr liefern */
+  _stale(rows, ids, range, period) {
+    const limit = period === "day" ? 3 * 3600000 : 2 * DAY;
+    const now = Date.now();
+    const out = [];
+    for (const id of [...new Set(["z1i", "z1e", "z2i", "z2e", "pv"].map((k) => ids[k]).filter(Boolean))]) {
+      const list = rows[id] || [];
+      const last = list[list.length - 1];
+      if (last) {
+        const end = last.end != null ? toMs(last.end) : toMs(last.start) + (period === "day" ? 3600000 : DAY);
+        if (now - end > limit) out.push({ kind: "stale", id, at: end });
+      } else if (now - range.start.getTime() > limit) {
+        out.push({ kind: "stale", id, at: null });
+      }
+    }
+    return out;
   }
 
   /* ---------- Zahlen ---------- */
@@ -447,8 +579,59 @@ class Messkonzept8CostCard extends HTMLElement {
         return isPrice && /^(ct|cent|c\/|¢|p\/|pence)/.test(unit) ? n / 100 : n;
       }
     }
-    const n = cfg[name] === "" || cfg[name] == null ? NaN : Number(cfg[name]);
+    const n = num(cfg[name]);
     return Number.isFinite(n) ? n : null;
+  }
+
+  /* Wert an einem Tag: der jüngste Eintrag im Preisverlauf, der schon gilt; sonst Helfer oder feste Zahl */
+  _valueAt(cfg, name, isPrice, ms) {
+    const list = cfg.prices || [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].at.getTime() > ms) continue;
+      const n = num(list[i][name]);
+      if (Number.isFinite(n)) return n;
+    }
+    return this._value(cfg, name, isPrice);
+  }
+
+  /* Mittlerer Arbeitspreis, gewichtet mit der Menge je Stunde bzw. Tag */
+  _avg(cfg, rows, key, fallbackMs, nextYear) {
+    if (!(cfg.prices || []).length) return this._value(cfg, "price", true);
+    let kwh = 0;
+    let sum = 0;
+    for (const row of rows) {
+      const e = row[key];
+      if (!(e > 0)) continue;
+      const p = this._valueAt(cfg, "price", true, nextYear ? shiftYear(new Date(row.t), 1).getTime() : row.t);
+      if (p == null) continue;
+      kwh += e;
+      sum += e * p;
+    }
+    return kwh > 0 ? sum / kwh : this._valueAt(cfg, "price", true, fallbackMs);
+  }
+
+  /* Grundpreise Tag für Tag, damit Preiswechsel mitten im Zeitraum stimmen */
+  _fees(start, end) {
+    const c = this._config;
+    let total = 0;
+    let any = false;
+    let day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    for (let i = 0; i < 800 && day < end; i++) {
+      const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+      const from = Math.max(day.getTime(), start.getTime());
+      const to = Math.min(next.getTime(), end.getTime());
+      if (to > from) {
+        const share = (to - from) / (next - day) / new Date(day.getFullYear(), day.getMonth() + 1, 0).getDate();
+        for (const key of ["heat_pump", "household"]) {
+          const base = this._valueAt(c[key], "base_fee", false, day.getTime());
+          const yearly = this._valueAt(c[key], "yearly_fee", false, day.getTime());
+          if (base != null || yearly != null) any = true;
+          total += ((base || 0) + (yearly || 0) / 12) * share;
+        }
+      }
+      day = next;
+    }
+    return any ? total : null;
   }
 
   _currency() {
@@ -468,7 +651,7 @@ class Messkonzept8CostCard extends HTMLElement {
   _kwh(x) {
     if (x == null || !Number.isFinite(x)) return "–";
     const digits = Math.abs(x) >= 1000 ? 0 : 1;
-    return new Intl.NumberFormat(this._locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(x) + " kWh";
+    return new Intl.NumberFormat(this._locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(x) + " kWh";
   }
 
   /* Preis je kWh: in Euro-Ländern als Cent, sonst in der Währung mit vier Stellen */
@@ -476,9 +659,13 @@ class Messkonzept8CostCard extends HTMLElement {
     if (p == null || !Number.isFinite(p)) return "";
     const per = this._config.tx.per_kwh;
     if (this._currency() === "EUR") {
-      return new Intl.NumberFormat(this._locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(p * 100) + " ct" + per;
+      return new Intl.NumberFormat(this._locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(p * 100) + " ct" + per;
     }
     return new Intl.NumberFormat(this._locale(), { style: "currency", currency: this._currency(), minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(p) + per;
+  }
+
+  _date(ms) {
+    return new Intl.DateTimeFormat(this._locale(), { dateStyle: "medium" }).format(new Date(ms));
   }
 
   _when() {
@@ -494,39 +681,82 @@ class Messkonzept8CostCard extends HTMLElement {
     return new Intl.DateTimeFormat(loc, { month: "long", year: "numeric" }).format(r.start);
   }
 
-  /* Der ganze Rechenweg an einer Stelle (siehe README, „So wird gerechnet“) */
-  _compute() {
-    const c = this._config;
+  /* Mengen je Stunde bzw. Tag, aus denen die Preise gewichtet werden */
+  _rows(set) {
+    const map = new Map();
+    const from = set.start.getTime();
+    for (const k of ["z1i", "z2i", "z1e", "z2e", "pv"]) {
+      const id = set.ids[k];
+      if (!id) continue;
+      for (const row of set.series[id] || []) {
+        const ms = toMs(row.start);
+        if (!Number.isFinite(row.change) || ms < from) continue;
+        let e = map.get(ms);
+        if (!e) map.set(ms, (e = { t: ms }));
+        e[k] = (e[k] || 0) + row.change;
+      }
+    }
+    return [...map.values()].map((e) => ({
+      t: e.t,
+      wp: Math.max(0, (e.z1i || 0) - (e.z2i || 0)),
+      hh: Math.max(0, e.z2i || 0),
+      feed: Math.max(0, e.z1e || 0),
+      wpOwn: Math.max(0, (e.z2e || 0) - (e.z1e || 0)),
+      hhOwn: Math.max(0, (e.pv || 0) - (e.z2e || 0)),
+    }));
+  }
+
+  /* Das Vorjahr bis zu einem Zeitpunkt: Summen und Verlauf aus den Tageswerten */
+  _lySet(ly, cut) {
+    const cutMs = cut.getTime();
+    const totals = {};
+    const series = {};
+    for (const [k, id] of Object.entries(ly.ids)) {
+      let sum = 0;
+      const out = [];
+      for (const row of ly.rows[id] || []) {
+        const a = toMs(row.start);
+        const b = row.end != null ? toMs(row.end) : a + DAY;
+        if (a >= cutMs) break;
+        const ch = (row.change || 0) * (b > cutMs ? (cutMs - a) / (b - a) : 1);
+        sum += ch;
+        out.push({ start: a, end: Math.min(b, cutMs), change: ch });
+      }
+      totals[k] = sum;
+      series[id] = out;
+    }
+    return { totals, series, ids: ly.ids, start: ly.range.start, end: cut, range: ly.range };
+  }
+
+  _current() {
     const d = this._data;
-    if (!d) return null;
-    const t = d.totals;
+    const start = d.since || d.range.start;
+    const end = new Date(Math.min(d.range.end.getTime(), Math.max(start.getTime(), Date.now())));
+    return { totals: d.totals, series: d.series, ids: d.ids, start, end, range: d.range };
+  }
+
+  /* Der ganze Rechenweg an einer Stelle (siehe README, „So wird gerechnet“) */
+  _calc(set) {
+    const c = this._config;
+    const t = set.totals;
+    const has = (k) => t[k] != null && set.ids[k];
     const pos = (x) => Math.max(0, x || 0);
-    const pWp = this._value(c.heat_pump, "price", true);
-    const pHh = this._value(c.household, "price", true);
-    const pFeed = this._value(c.feed_in, "price", true);
+    const rows = this._rows(set);
+    const fallback = Math.max(set.start.getTime(), set.end.getTime() - 1);
+    const pWp = this._avg(c.heat_pump, rows, "wp", fallback);
+    const pHh = this._avg(c.household, rows, "hh", fallback);
+    const pFeed = this._avg(c.feed_in, rows, "feed", fallback);
+    const pWpOwn = this._avg(c.heat_pump, rows, "wpOwn", fallback);
+    const pHhOwn = this._avg(c.household, rows, "hhOwn", fallback);
 
     /* Netzstrom je Tarif */
-    const hhKwh = t.z2i == null ? null : pos(t.z2i);
-    const wpKwh = t.z1i == null || t.z2i == null ? null : pos(t.z1i - t.z2i);
-    const wpCost = t.wpCost != null ? t.wpCost : wpKwh != null && pWp != null ? wpKwh * pWp : null;
-    const hhCost = t.hhCost != null ? t.hhCost : hhKwh != null && pHh != null ? hhKwh * pHh : null;
+    const hhKwh = has("z2i") ? pos(t.z2i) : null;
+    const wpKwh = has("z1i") && has("z2i") ? pos(t.z1i - t.z2i) : null;
+    const wpCost = has("wpCost") ? t.wpCost : wpKwh != null && pWp != null ? wpKwh * pWp : null;
+    const hhCost = has("hhCost") ? t.hhCost : hhKwh != null && pHh != null ? hhKwh * pHh : null;
 
     /* Grundpreise: fertiger Zähler oder zeitanteilig aus den Monats- und Jahresbeträgen */
-    let fees = t.fees;
-    if (fees == null) {
-      const start = d.since || d.range.start;
-      const end = new Date(Math.min(d.range.end.getTime(), Math.max(start.getTime(), Date.now())));
-      const months = monthsBetween(start, end);
-      let perMonth = 0;
-      let any = false;
-      for (const key of ["heat_pump", "household"]) {
-        const base = this._value(c[key], "base_fee", false);
-        const yearly = this._value(c[key], "yearly_fee", false);
-        if (base != null || yearly != null) any = true;
-        perMonth += (base || 0) + (yearly || 0) / 12;
-      }
-      fees = any ? perMonth * months : null;
-    }
+    const fees = has("fees") ? t.fees : this._fees(set.start, set.end);
     const paid = (wpCost || 0) + (hhCost || 0) + (fees || 0);
 
     /* Erstattungen: Strom, den jemand anderes bezahlt */
@@ -538,62 +768,111 @@ class Messkonzept8CostCard extends HTMLElement {
     });
     const refunded = refunds.reduce((a, x) => a + (x.amount || 0), 0);
 
+    /* Gutschriften (Bonus) mit Datum im Zeitraum */
+    const credits = c.credits.filter((x) => x.at >= set.range.start && x.at < set.range.end);
+    const credited = credits.reduce((a, x) => a + x.amount, 0);
+
     /* Einspeisung an Z1 */
-    const feedKwh = t.z1e == null ? null : pos(t.z1e);
-    const revenue = t.comp != null ? t.comp : feedKwh != null && pFeed != null ? feedKwh * pFeed : null;
+    const feedKwh = has("z1e") ? pos(t.z1e) : null;
+    const revenue = has("comp") ? t.comp : feedKwh != null && pFeed != null ? feedKwh * pFeed : null;
 
     /* Eigener Strom: was die PV an Netzstrom ersetzt hat */
-    const wpOwnKwh = t.z2e == null || t.z1e == null ? null : pos(t.z2e - t.z1e);
-    const hhOwnKwh = t.pv == null ? null : pos(t.pv - (t.z2e || 0));
-    const wpSaved = wpOwnKwh != null && pWp != null ? wpOwnKwh * pWp : null;
-    const hhSaved = hhOwnKwh != null && pHh != null ? hhOwnKwh * pHh : null;
+    const wpOwnKwh = has("z2e") && has("z1e") ? pos(t.z2e - t.z1e) : null;
+    const hhOwnKwh = has("pv") ? pos(t.pv - (t.z2e || 0)) : null;
+    const wpSaved = wpOwnKwh != null && pWpOwn != null ? wpOwnKwh * pWpOwn : null;
+    const hhSaved = hhOwnKwh != null && pHhOwn != null ? hhOwnKwh * pHhOwn : null;
     const saved = (wpSaved || 0) + (hhSaved || 0);
     const hasPv = hhOwnKwh != null || wpOwnKwh != null || feedKwh != null;
 
     return {
-      pWp, pHh, pFeed, wpKwh, hhKwh, wpCost, hhCost, fees, paid, refunds, refunded,
-      gridKwh: t.z1i == null ? null : pos(t.z1i),
+      pWp, pHh, pFeed, pWpOwn, pHhOwn, wpKwh, hhKwh, wpCost, hhCost, fees, paid, refunds, refunded, credits, credited,
+      gridKwh: has("z1i") ? pos(t.z1i) : null,
       feedKwh, revenue, wpOwnKwh, hhOwnKwh, wpSaved, hhSaved, saved, hasPv,
       benefit: saved + (revenue || 0),
       withoutPv: paid + saved,
-      net: paid - refunded - (revenue || 0),
+      net: paid - refunded - credited - (revenue || 0),
     };
   }
 
-  /* Balken: Kosten je Stunde, Tag oder Monat aus den Arbeitspreisen */
-  _bars(r) {
+  /* Hochrechnung bis zum Ende des laufenden Monats bzw. Jahres */
+  _forecast(r) {
     const c = this._config;
     const d = this._data;
-    const n = d.range.buckets;
-    const wp = new Array(n).fill(0);
-    const hh = new Array(n).fill(0);
+    if (!c.show_forecast || d.offset !== 0 || d.period === "day" || d.since) return null;
+    const now = Date.now();
+    const elapsed = now - d.range.start.getTime();
+    const rest = d.range.end.getTime() - now;
+    if (rest <= 0 || elapsed <= 0) return null;
+    let remWp;
+    let remHh;
+    let pWp;
+    let pHh;
+    let how;
+    if (d.ly) {
+      /* Was im Vorjahr nach dem heutigen Tag noch kam – zu den Preisen, die dann gelten */
+      const full = this._lySet(d.ly, d.ly.range.end);
+      const part = this._lySet(d.ly, d.ly.cut);
+      remWp = Math.max(0, (full.totals.z1i - full.totals.z2i) - (part.totals.z1i - part.totals.z2i));
+      remHh = Math.max(0, full.totals.z2i - part.totals.z2i);
+      const restRows = this._rows({ ...full, start: new Date(d.ly.cut.getTime() - DAY) });
+      pWp = this._avg(c.heat_pump, restRows, "wp", now, true);
+      pHh = this._avg(c.household, restRows, "hh", now, true);
+      how = "ly";
+    } else {
+      const f = rest / elapsed;
+      remWp = (r.wpKwh || 0) * f;
+      remHh = (r.hhKwh || 0) * f;
+      pWp = this._valueAt(c.heat_pump, "price", true, now);
+      pHh = this._valueAt(c.household, "price", true, now);
+      how = "lin";
+    }
+    const remFees = d.ids.fees && d.totals.fees != null ? (r.fees || 0) * (rest / elapsed) : this._fees(new Date(now), d.range.end) || 0;
+    return { value: r.paid + remWp * (pWp || 0) + remHh * (pHh || 0) + remFees, how };
+  }
+
+  /* Kosten je Stunde, Tag oder Monat aus den Arbeitspreisen */
+  _bucketCosts(series, ids, period, n) {
+    const c = this._config;
     const index = (ms) => {
       const dt = new Date(ms);
-      return d.period === "day" ? dt.getHours() : d.period === "month" ? dt.getDate() - 1 : dt.getMonth();
+      return period === "day" ? dt.getHours() : period === "month" ? dt.getDate() - 1 : dt.getMonth();
     };
-    const fill = (id, target, factor) => {
-      for (const row of d.series[id] || []) {
-        const i = index(typeof row.start === "number" ? row.start : Date.parse(row.start));
-        if (i >= 0 && i < n && Number.isFinite(row.change)) target[i] += row.change * factor;
-      }
+    const wp = new Array(n).fill(0);
+    const hh = new Array(n).fill(0);
+    const add = (target, ms, v) => {
+      const i = index(ms);
+      if (i >= 0 && i < n && Number.isFinite(v)) target[i] += v;
     };
-    if (d.ids.hhCost && d.series[d.ids.hhCost]) fill(d.ids.hhCost, hh, 1);
-    else if (d.ids.z2i && r.pHh != null) fill(d.ids.z2i, hh, r.pHh);
-    if (d.ids.wpCost && d.series[d.ids.wpCost]) fill(d.ids.wpCost, wp, 1);
-    else if (d.ids.z1i && d.ids.z2i && r.pWp != null) {
-      const z1 = new Array(n).fill(0);
-      const z2 = new Array(n).fill(0);
-      fill(d.ids.z1i, z1, 1);
-      fill(d.ids.z2i, z2, 1);
-      for (let i = 0; i < n; i++) wp[i] = Math.max(0, z1[i] - z2[i]) * r.pWp;
+    const price = (cfg, ms) => this._valueAt(cfg, "price", true, ms) || 0;
+    if (ids.hhCost && series[ids.hhCost]) for (const row of series[ids.hhCost]) add(hh, toMs(row.start), row.change);
+    else if (ids.z2i) for (const row of series[ids.z2i] || []) add(hh, toMs(row.start), row.change * price(c.household, toMs(row.start)));
+    if (ids.wpCost && series[ids.wpCost]) for (const row of series[ids.wpCost]) add(wp, toMs(row.start), row.change);
+    else if (ids.z1i && ids.z2i) {
+      const diff = new Map();
+      for (const row of series[ids.z1i] || []) diff.set(toMs(row.start), (diff.get(toMs(row.start)) || 0) + (row.change || 0));
+      for (const row of series[ids.z2i] || []) diff.set(toMs(row.start), (diff.get(toMs(row.start)) || 0) - (row.change || 0));
+      for (const [ms, kwh] of diff) add(wp, ms, Math.max(0, kwh) * price(c.heat_pump, ms));
     }
     for (let i = 0; i < n; i++) {
       wp[i] = Math.max(0, wp[i]);
       hh[i] = Math.max(0, hh[i]);
     }
-    const max = Math.max(0.0001, ...wp.map((v, i) => v + hh[i]));
-    const now = new Date();
-    const current = d.offset === 0 ? index(now.getTime()) : n;
+    return { wp, hh, index };
+  }
+
+  /* Balken: Kosten je Stunde, Tag oder Monat; Striche = dasselbe im Vorjahr */
+  _bars() {
+    const c = this._config;
+    const d = this._data;
+    const n = d.range.buckets;
+    const { wp, hh, index } = this._bucketCosts(d.series, d.ids, d.period, n);
+    let prev = null;
+    if (c.show_compare && d.ly) {
+      const p = this._bucketCosts(d.ly.rows, d.ly.ids, d.period, n);
+      prev = p.wp.map((v, i) => v + p.hh[i]);
+    }
+    const max = Math.max(0.0001, ...wp.map((v, i) => v + hh[i]), ...(prev || []));
+    const current = d.offset === 0 ? index(Date.now()) : n;
     const loc = this._locale();
     const label = (i) => {
       if (d.period === "day") return String(i).padStart(2, "0") + ":00";
@@ -607,16 +886,40 @@ class Messkonzept8CostCard extends HTMLElement {
     };
     const bars = wp
       .map((v, i) => {
-        const tip = `${label(i)}: ${this._money(v + hh[i])} (${c.heat_pump.name} ${this._money(v)}, ${c.household.name} ${this._money(hh[i])})`;
+        let tip = `${label(i)}: ${this._money(v + hh[i])} (${c.heat_pump.name} ${this._money(v)}, ${c.household.name} ${this._money(hh[i])})`;
+        if (prev) tip += ` · ${c.tx.stat_last_year} ${this._money(prev[i])}`;
         return `<div class="bar${i > current ? " future" : ""}" title="${esc(tip)}">
           <i style="height:${((v / max) * 100).toFixed(2)}%;background:${c.colors.heat_pump}"></i>
-          <i style="height:${((hh[i] / max) * 100).toFixed(2)}%;background:${c.colors.household}"></i></div>`;
+          <i style="height:${((hh[i] / max) * 100).toFixed(2)}%;background:${c.colors.household}"></i>
+          ${prev && prev[i] > 0 ? `<u style="bottom:${((prev[i] / max) * 100).toFixed(2)}%"></u>` : ""}</div>`;
       })
       .join("");
     const ticks = wp.map((_, i) => `<span>${tick(i)}</span>`).join("");
+    const note = [c.tx.chart_note, prev ? c.tx.chart_ly : "", "max. " + this._money(max)].filter(Boolean).join(" · ");
     return `<div class="chart">
-      <div class="cap"><span>${esc(c.tx["chart_" + d.period])}</span><span>${esc(c.tx.chart_note)} · max. ${esc(this._money(max))}</span></div>
+      <div class="cap"><span>${esc(c.tx["chart_" + d.period])}</span><span>${esc(note)}</span></div>
       <div class="bars">${bars}</div><div class="ticks">${ticks}</div></div>`;
+  }
+
+  _name(id) {
+    const st = this._hass && this._hass.states[id];
+    return (st && st.attributes && st.attributes.friendly_name) || id;
+  }
+
+  _notes() {
+    const tx = this._config.tx;
+    const d = this._data;
+    const out = [];
+    if (d.since) out.push(tx.since.replace("{date}", this._date(d.since)));
+    for (const n of d.notes || []) {
+      if (n.kind === "jump") {
+        const value = (n.change > 0 ? "+" : "") + (n.money ? this._money(n.change) : this._kwh(n.change));
+        out.push(tx.jump.replace("{name}", this._name(n.id)).replace("{date}", this._date(n.start)).replace("{value}", value));
+      } else if (n.kind === "stale") {
+        out.push(n.at ? tx.stale.replace("{name}", this._name(n.id)).replace("{date}", this._date(n.at)) : tx.stale_none.replace("{name}", this._name(n.id)));
+      }
+    }
+    return out;
   }
 
   /* ---------- Anzeige ---------- */
@@ -626,7 +929,7 @@ class Messkonzept8CostCard extends HTMLElement {
     if (!c || !this.shadowRoot) return;
     const tx = c.tx;
     const col = c.colors;
-    const r = this._compute();
+    const r = this._data ? this._calc(this._current()) : null;
 
     const row = (color, icon, name, extra, sub, amount, entity) => `
       <div class="row${entity ? "" : " plain"}" data-entity="${esc(entity || "")}">
@@ -660,6 +963,7 @@ class Messkonzept8CostCard extends HTMLElement {
               row(col.refund, x.cfg.icon || "mdi:cash-refund", x.cfg.name || tx.refund, "", join([x.kwh != null ? this._kwh(x.kwh) : "", this._price(x.price)]),
                 x.amount == null ? "–" : this._money(-x.amount), x.cfg.amount || x.cfg.energy))
             .join("")}
+          ${r.credits.map((x) => row(col.refund, x.icon || "mdi:gift-outline", x.name || tx.credit, "", esc(this._date(x.at)), this._money(-x.amount), "")).join("")}
         </div>`;
       const pv = showPv
         ? `
@@ -670,19 +974,28 @@ class Messkonzept8CostCard extends HTMLElement {
             .filter(([v]) => v > 0)
             .map(([v, color]) => `<i style="flex:${v.toFixed(4)} 0 0;background:${color}"></i>`)
             .join("")}</div>
-          ${r.hhOwnKwh != null ? row(col.pv, c.pv.icon, tx.own_household, "", join([this._kwh(r.hhOwnKwh), r.pHh != null ? tx.instead_of + " " + this._price(r.pHh) : ""]), this._money(r.hhSaved), c.pv.energy) : ""}
-          ${r.wpOwnKwh != null ? row(col.heat_pump, c.heat_pump.icon, tx.own_heat_pump.replace("{name}", c.heat_pump.name), "", join([this._kwh(r.wpOwnKwh), r.pWp != null ? tx.instead_of + " " + this._price(r.pWp) : ""]), this._money(r.wpSaved), c.z2.export) : ""}
+          ${r.hhOwnKwh != null ? row(col.pv, c.pv.icon, tx.own_household, "", join([this._kwh(r.hhOwnKwh), r.pHhOwn != null ? tx.instead_of + " " + this._price(r.pHhOwn) : ""]), this._money(r.hhSaved), c.pv.energy) : ""}
+          ${r.wpOwnKwh != null ? row(col.heat_pump, c.heat_pump.icon, tx.own_heat_pump.replace("{name}", c.heat_pump.name), "", join([this._kwh(r.wpOwnKwh), r.pWpOwn != null ? tx.instead_of + " " + this._price(r.pWpOwn) : ""]), this._money(r.wpSaved), c.z2.export) : ""}
           ${r.feedKwh != null ? row(col.export, c.feed_in.icon, c.feed_in.name, c.feed_in.supplier, join([this._kwh(r.feedKwh), this._price(r.pFeed)]), this._money(r.revenue), c.feed_in.compensation || c.z1.export) : ""}
         </div>`
         : "";
       const chips = [];
-      if (r.gridKwh > 0.5) chips.push([tx.stat_price, this._price(r.paid / r.gridKwh)]);
+      const d = this._data;
+      if (r.gridKwh > 0.5) chips.push([tx.stat_price, this._price((r.paid - r.credited) / r.gridKwh)]);
       if (showPv) chips.push([tx.stat_without_pv, this._money(r.withoutPv)]);
-      if ((showPv && r.revenue != null) || r.refunds.length) chips.push([tx.stat_net, this._money(r.net)]);
+      if ((showPv && r.revenue != null) || r.refunds.length || r.credits.length) chips.push([tx.stat_net, this._money(r.net)]);
+      if (c.show_compare && d.ly && !d.since) {
+        const lp = this._calc(this._lySet(d.ly, d.ly.cut));
+        const pct = lp.paid > 0.5 ? Math.round(((r.paid - lp.paid) / lp.paid) * 100) : null;
+        chips.push([d.offset === 0 ? tx.stat_last_year_now : tx.stat_last_year, this._money(lp.paid) + (pct == null ? "" : ` (${pct > 0 ? "+" : pct < 0 ? "−" : "±"}${Math.abs(pct)} %)`)]);
+      }
+      const fc = this._forecast(r);
+      if (fc) chips.push([d.period === "year" ? tx.stat_forecast_year : tx.stat_forecast_month, "≈ " + this._money(fc.value) + " · " + (fc.how === "ly" ? tx.forecast_ly : tx.forecast_lin)]);
+      const notes = this._notes();
       body = `
         <div class="cols${pv ? " two" : ""}${this._busy ? " busy" : ""}">${costs}${pv}</div>
-        ${this._data.since ? `<div class="note">${esc(tx.since.replace("{date}", new Intl.DateTimeFormat(this._locale(), { dateStyle: "medium" }).format(this._data.since)))}</div>` : ""}
-        ${c.show_chart ? this._bars(r) : ""}
+        ${notes.map((x) => `<div class="note">${esc(x)}</div>`).join("")}
+        ${c.show_chart ? this._bars() : ""}
         ${c.show_stats && chips.length ? `<div class="stats">${chips.map(([k, v]) => `<span class="chip">${esc(k)} <b>${esc(v)}</b></span>`).join("")}</div>` : ""}`;
     }
 
@@ -738,7 +1051,39 @@ const NUMBER = { selector: { number: { min: 0, step: "any", mode: "box" } } };
 const TEXT = { selector: { text: {} } };
 const BOOL = { selector: { boolean: {} } };
 
-const tariffSchema = (withYearly) => [
+/* Listen als Objekt-Auswahl: der Dialog zeigt sie als Einträge zum Hinzufügen und Bearbeiten */
+const PRICE = { selector: { number: { min: 0, step: "any", mode: "box" } } };
+const pricesSchema = (tx, withFees) => ({
+  name: "prices",
+  selector: {
+    object: {
+      multiple: true,
+      label_field: "from",
+      fields: {
+        from: { label: tx.fields.from, required: true, selector: { date: {} } },
+        price: { label: tx.fields.price, ...PRICE },
+        ...(withFees ? { base_fee: { label: tx.fields.base_fee, ...PRICE }, yearly_fee: { label: tx.fields.yearly_fee, ...PRICE } } : {}),
+      },
+    },
+  },
+});
+const creditsSchema = (tx) => ({
+  name: "credits",
+  selector: {
+    object: {
+      multiple: true,
+      label_field: "name",
+      fields: {
+        name: { label: tx.fields.name, required: true, selector: { text: {} } },
+        date: { label: tx.fields.date, required: true, selector: { date: {} } },
+        amount: { label: tx.fields.amount, required: true, ...PRICE },
+        icon: { label: tx.fields.icon, selector: { icon: {} } },
+      },
+    },
+  },
+});
+
+const tariffSchema = (tx, withYearly) => [
   { name: "name", ...TEXT },
   { name: "supplier", ...TEXT },
   { name: "price_entity", ...VALUE },
@@ -746,6 +1091,7 @@ const tariffSchema = (withYearly) => [
   { name: "base_fee_entity", ...VALUE },
   { name: "base_fee", ...NUMBER },
   ...(withYearly ? [{ name: "yearly_fee_entity", ...VALUE }, { name: "yearly_fee", ...NUMBER }] : []),
+  pricesSchema(tx, true),
   { name: "cost", ...METER },
   { name: "icon", selector: { icon: {} } },
 ];
@@ -758,17 +1104,23 @@ const mainSchema = (tx) => [
   },
   { type: "expandable", name: "z1", title: tx.sec_z1, icon: "mdi:meter-electric", schema: [{ name: "import", ...METER }, { name: "export", ...METER }] },
   { type: "expandable", name: "z2", title: tx.sec_z2, icon: "mdi:meter-electric-outline", schema: [{ name: "import", ...METER }, { name: "export", ...METER }] },
-  { type: "expandable", name: "heat_pump", title: tx.sec_heat_pump, icon: "mdi:heat-pump", schema: tariffSchema(true) },
-  { type: "expandable", name: "household", title: tx.sec_household, icon: "mdi:home-lightning-bolt", schema: tariffSchema(true) },
+  { type: "expandable", name: "heat_pump", title: tx.sec_heat_pump, icon: "mdi:heat-pump", schema: tariffSchema(tx, true) },
+  { type: "expandable", name: "household", title: tx.sec_household, icon: "mdi:home-lightning-bolt", schema: tariffSchema(tx, true) },
   {
     type: "expandable", name: "feed_in", title: tx.sec_feed_in, icon: "mdi:transmission-tower-export",
-    schema: [{ name: "name", ...TEXT }, { name: "price_entity", ...VALUE }, { name: "price", ...NUMBER }, { name: "compensation", ...METER }],
+    schema: [{ name: "name", ...TEXT }, { name: "price_entity", ...VALUE }, { name: "price", ...NUMBER }, pricesSchema(tx, false), { name: "compensation", ...METER }],
   },
   { type: "expandable", name: "pv", title: tx.sec_pv, icon: "mdi:solar-power", schema: [{ name: "energy", ...METER }] },
   { type: "expandable", name: "fees", title: tx.sec_fees, icon: "mdi:cash-clock", schema: [{ name: "name", ...TEXT }, { name: "entity", ...METER }] },
+  { type: "expandable", name: "", flatten: true, title: tx.sec_credits, icon: "mdi:gift-outline", schema: [creditsSchema(tx)] },
   {
     type: "expandable", name: "", flatten: true, title: tx.sec_display, icon: "mdi:tune",
-    schema: [{ name: "show_pv", ...BOOL }, { name: "show_chart", ...BOOL }, { name: "show_stats", ...BOOL }, { name: "currency", ...TEXT }],
+    schema: [
+      { name: "show_pv", ...BOOL }, { name: "show_chart", ...BOOL }, { name: "show_stats", ...BOOL },
+      { name: "show_compare", ...BOOL }, { name: "show_forecast", ...BOOL },
+      { name: "max_power", selector: { number: { min: 1, step: 1, mode: "box", unit_of_measurement: "kW" } } },
+      { name: "currency", ...TEXT },
+    ],
   },
 ];
 
@@ -839,7 +1191,7 @@ class Messkonzept8CostCardEditor extends HTMLElement {
       });
     }
 
-    const data = { show_pv: true, show_chart: true, show_stats: true, period: "month", ...this._config };
+    const data = { show_pv: true, show_chart: true, show_stats: true, show_compare: true, show_forecast: false, period: "month", ...this._config };
     if (!this._mainForm) {
       this._mainForm = this._form(mainSchema(tx), data, tx.labels, (value) => {
         this._emit({ ...value, type: this._config.type, refunds: this._config.refunds || [] });

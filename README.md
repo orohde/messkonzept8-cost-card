@@ -25,6 +25,11 @@ Home Assistant's Energy dashboard knows one price per grid connection. This card
 - **What PV contributed:** self-consumed power in the household, own power used by the heat pump, and the feed-in, each in kilowatt hours and money.
 - **History as bars:** costs per hour, day or month, stacked by tariff.
 - **Key figures:** real price per kilowatt hour (everything paid divided by the grid import), costs without PV, the bottom line.
+- **Price history:** prices with a "valid from" date, so a price change or a new supplier is calculated correctly for every day – also months and years back.
+- **Comparison with last year** for months and years: as a key figure ("last year to date") and as a line on every bar.
+- **Credits** such as a sign-up bonus as rows of their own.
+- **Meter check:** implausible jumps (a meter drops to 0 for a moment and jumps back) are left out and named; a meter that has stopped delivering values is pointed out.
+- Optionally a **forecast** to the end of the month or year – following last year's course where there is one.
 - A **switch** for day / month / year and arrows to browse earlier periods.
 - Tapping a row opens the history of the related meter.
 - German and English, following the language set in Home Assistant.
@@ -93,6 +98,10 @@ refunds:                                   # optional, as many as needed
     energy: sensor.wallbox_energy          # meter reading in kWh
     price: 0.31                            # refund per kWh
     icon: mdi:ev-station
+credits:                                   # optional: one-off credits
+  - name: Sign-up bonus
+    date: "2026-03-01"
+    amount: 75
 ```
 
 ### Prices
@@ -102,9 +111,31 @@ Every price can be a **fixed number** or come from a **sensor or helper** (`…_
 - Fixed numbers are in the main currency per kWh, so `0.329` for 32.9 ct.
 - For sensors and helpers the unit decides: `ct/kWh` is divided by 100, everything else counts as main currency per kWh.
 
+### Price history
+
+If a price changes – or the supplier – enter the prices with the day from which they apply. The card then uses the right price for every hour or day, also for periods in the past:
+
+```yaml
+household:
+  supplier: Supplier B
+  prices:
+    - from: "2025-09-13"
+      price: 0.23
+      base_fee: 16.29
+    - from: "2026-12-01"                   # new supplier
+      price: 0.3314
+      base_fee: 14.02
+```
+
+- An entry applies from its day until the next one; the newest one applies until you add another. Future prices can be entered in advance.
+- Each entry may contain `price`, `base_fee` and `yearly_fee`; a value left out is taken from the entry before.
+- Before the first entry, `price` / `price_entity` and the other plain options apply.
+- `feed_in` knows a price history as well (only `price`).
+- The price shown next to a row is the average over the period, weighted by energy.
+
 ### Existing cost counters
 
-The card calculates energy × **today's** price. Across a price change this is no longer exact. If you already have cost counters – for example those the Energy dashboard creates per grid source (`sensor.…_cost`, `sensor.…_compensation`) – you can enter them; the card then uses their statistics instead of calculating:
+Without a price history the card calculates energy × **today's** price. If you already have cost counters – for example those the Energy dashboard creates per grid source (`sensor.…_cost`, `sensor.…_compensation`) – you can enter them; the card then uses their statistics instead of calculating:
 
 | Option | Replaces |
 |---|---|
@@ -125,10 +156,16 @@ The card calculates energy × **today's** price. Across a price change this is n
 | `feed_in.*` | | `name`, `price` / `price_entity`, `compensation` |
 | `pv.energy` | – | Meter reading of the PV production |
 | `fees.name`, `fees.entity` | `Standing charges` | Name of the row; existing counter for all fixed costs |
+| `heat_pump.prices`, `household.prices` | `[]` | Price history: list of `from`, `price`, `base_fee`, `yearly_fee` |
+| `feed_in.prices` | `[]` | Price history of the compensation: list of `from`, `price` |
 | `refunds` | `[]` | List of `name`, `energy`, `price` / `price_entity`, `amount`, `icon` |
+| `credits` | `[]` | List of `name`, `date`, `amount`, `icon` |
 | `show_pv` | `true` | Show the PV side |
 | `show_chart` | `true` | Show the bars |
 | `show_stats` | `true` | Show the key figures |
+| `show_compare` | `true` | Compare months and years with last year |
+| `show_forecast` | `false` | Forecast to the end of the current month or year |
+| `max_power` | `60` | Largest plausible power in kW; above it a meter value counts as a jump |
 | `currency` | as in Home Assistant | Currency, e.g. `EUR` |
 | `colors` | | `heat_pump`, `household`, `fees`, `pv`, `export`, `refund` as hex values |
 
@@ -140,11 +177,15 @@ For the selected period the card fetches the **increase** of every register from
 
 - Household = Z2 import.
 - Heat pump = Z1 import − Z2 import. Everything that enters the house through Z2 has passed Z1 first; the rest of Z1 stayed with the heat pump.
-- Costs = energy × the tariff's energy price (or the existing cost counter).
+- Costs = energy × the tariff's energy price (or the existing cost counter). With a price history each hour or day gets the price valid then.
 
 **Standing charges**
 
-- Monthly charge plus one twelfth of the yearly costs, for both tariffs together, times the elapsed time in months. On the 15th of a 30-day month half of it is shown, at the end of the month the full amount.
+- Monthly charge plus one twelfth of the yearly costs, for both tariffs together, day by day: each day gets its share of the month. On the 15th of a 30-day month half of it is shown, at the end of the month the full amount. A price change in the middle of a month is taken into account.
+
+**Credits**
+
+- A credit counts in the period that contains its date. It appears with a minus below the costs, lowers the real price and the bottom line, but not "paid".
 
 **Refunds**
 
@@ -159,13 +200,28 @@ For the selected period the card fetches the **increase** of every register from
 
 **Key figures**
 
-- Real price = everything paid (energy prices + standing charges) ÷ Z1 import.
+- Real price = (everything paid − credits) ÷ Z1 import.
 - Without PV = paid + savings. This is what the same consumption would have cost from the grid.
-- Bottom line = paid − refunds − feed-in revenue.
+- Bottom line = paid − refunds − credits − feed-in revenue.
+
+**Last year**
+
+- Months and years are compared with the same period one year earlier; for the running period up to the same day and time ("last year to date"). Last year's costs are calculated the same way, with the prices valid then.
+- The comparison only appears when the grid meters already counted for the whole of last year's period. The line on each bar shows last year's costs for that hour, day or month.
+
+**Forecast** (`show_forecast: true`)
+
+- Paid so far + what last year still came after today, at the prices that will apply + the remaining standing charges.
+- Without last year's data the card extrapolates linearly from the elapsed share of the period and says so.
+
+**Meter check**
+
+- A value above `max_power` × the length of the interval (60 kW for an hour, 24 times that for a day; twice that in money for cost counters), or a drop of more than 1 kWh, counts as a jump. The interval is left out – of the bars and of the sums – and the card names meter, day and value. The real consumption of that interval cannot be separated from the jump, so it is missing as well.
+- In the running period the card points out a meter that has delivered no values for more than three hours (day view) or two days (month and year).
 
 A few honest remarks:
 
-- The saving is a calculation, not a measurement: it assumes the self-consumed power would otherwise have come from the grid at today's energy price.
+- The saving is a calculation, not a measurement: it assumes the self-consumed power would otherwise have come from the grid at the energy price valid then (without a price history: today's).
 - With a battery, "self-consumed in the household" includes what is lost while charging and discharging – PV produced it, and it never left the household.
 - If a meter only has statistics from the middle of the period – because it is new, for example – the card calculates **all** meters from that day on and says so. Otherwise a full year of PV production would be set against three months of meter readings. Refunds are exempt: a wallbox may be younger than the rest.
 - If a meter only counts whole kilowatt hours, short periods (hours, single days) jump accordingly.
