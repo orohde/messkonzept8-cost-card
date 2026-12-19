@@ -14,7 +14,7 @@
  * License: MIT
  */
 
-const VERSION = "2026.12.05";
+const VERSION = "2026.12.06";
 
 const PERIODS = ["day", "month", "year"];
 const REFRESH_MS = 5 * 60 * 1000;
@@ -84,6 +84,7 @@ const I18N = {
       name: "Bezeichnung",
       supplier: "Lieferant (optional)",
       icon: "Symbol",
+      tariff: "Tarif-Sensor mit Preisliste (Attribut prices, z. B. aus der Integration Tarife) – ersetzt den Preisverlauf",
       price_entity: "Arbeitspreis: Sensor oder Helfer",
       price: "Arbeitspreis als feste Zahl (je kWh, z. B. 0,3314)",
       base_fee_entity: "Grundpreis je Monat: Sensor oder Helfer",
@@ -159,6 +160,7 @@ const I18N = {
       name: "Name",
       supplier: "Supplier (optional)",
       icon: "Icon",
+      tariff: "Tariff sensor with a price list (attribute prices, e.g. from the Tarife integration) – replaces the price history",
       price_entity: "Energy price: sensor or helper",
       price: "Energy price as a fixed number (per kWh, e.g. 0.3314)",
       base_fee_entity: "Standing charge per month: sensor or helper",
@@ -219,6 +221,7 @@ function merge(config, lang) {
   for (const key of ["heat_pump", "household", "feed_in", "fees"]) {
     if (!c[key].name) c[key].name = tx[key];
   }
+  for (const key of ["heat_pump", "household", "feed_in"]) c[key].supplier_fixed = !!c[key].supplier;
   for (const key of ["heat_pump", "household", "feed_in"]) c[key].prices = history(c[key].prices);
   c.refunds = (Array.isArray(config.refunds) ? config.refunds : []).filter((x) => x && typeof x === "object");
   c.credits = (Array.isArray(config.credits) ? config.credits : [])
@@ -282,6 +285,34 @@ function shiftYear(date, years) {
 }
 
 const num = (v) => (v === "" || v == null ? NaN : Number(v));
+
+/* Preisliste aus einem Tarif-Sensor (Attribut prices: from, price, base_fee, yearly_fee, supplier; credits: date, name, amount).
+   Ein Tarif-Sensor ersetzt den Preisverlauf der Konfiguration; Arbeitspreis-Sensor ist er nur, wenn keiner eingetragen ist. */
+function withTariffs(c, hass) {
+  if (!hass) return c;
+  const extra = [];
+  for (const key of ["heat_pump", "household", "feed_in"]) {
+    const id = c[key].tariff;
+    const st = id && hass.states[id];
+    if (!st) continue;
+    const a = st.attributes || {};
+    if (Array.isArray(a.prices) && a.prices.length) c[key].prices = history(a.prices);
+    if (!c[key].price_entity) c[key].price_entity = id;
+    if (a.supplier && !c[key].supplier_fixed) c[key].supplier = a.supplier;
+    if (Array.isArray(a.credits)) extra.push(...a.credits);
+  }
+  if (extra.length) {
+    const seen = new Set(c.credits.map((x) => `${x.date}|${x.name}|${x.amount}`));
+    for (const x of extra) {
+      const k = `${x.date}|${x.name}|${x.amount}`;
+      const at = parseDay(x.date), amount = Number(x.amount);
+      if (seen.has(k) || !at || !Number.isFinite(amount)) continue;
+      seen.add(k);
+      c.credits.push({ ...x, at, amount });
+    }
+  }
+  return c;
+}
 
 const STYLE = `
   :host { display: block; }
@@ -363,7 +394,7 @@ class Messkonzept8CostCard extends HTMLElement {
     this._lang = langOf(this._hass);
     if (!config || typeof config !== "object") throw new Error(I18N[this._lang].config_missing);
     this._raw = config;
-    this._config = merge(config, this._lang);
+    this._config = withTariffs(merge(config, this._lang), this._hass);
     this._period = this._config.period;
     this._offset = 0;
     this._data = null;
@@ -378,9 +409,11 @@ class Messkonzept8CostCard extends HTMLElement {
     this._hass = hass;
     if (!this._config) return;
     const lang = langOf(hass);
-    if (lang !== this._lang) {
+    const tsig = ["heat_pump", "household", "feed_in"].map((k) => this._raw[k] && this._raw[k].tariff).filter(Boolean).map((id) => hass.states[id]);
+    if (lang !== this._lang || !this._tsig || tsig.length !== this._tsig.length || tsig.some((s, i) => s !== this._tsig[i])) {
       this._lang = lang;
-      this._config = merge(this._raw, lang);
+      this._tsig = tsig;
+      this._config = withTariffs(merge(this._raw, lang), hass);
       this._last = null;
     }
     if (first || !this._data) this._load();
@@ -416,7 +449,7 @@ class Messkonzept8CostCard extends HTMLElement {
     const c = this._config;
     const ids = [];
     for (const key of ["heat_pump", "household", "feed_in"]) {
-      ids.push(c[key].price_entity, c[key].base_fee_entity, c[key].yearly_fee_entity);
+      ids.push(c[key].price_entity, c[key].base_fee_entity, c[key].yearly_fee_entity, c[key].tariff);
     }
     c.refunds.forEach((x) => ids.push(x.price_entity));
     return ids.filter(Boolean);
@@ -1086,6 +1119,7 @@ const creditsSchema = (tx) => ({
 const tariffSchema = (tx, withYearly) => [
   { name: "name", ...TEXT },
   { name: "supplier", ...TEXT },
+  { name: "tariff", ...VALUE },
   { name: "price_entity", ...VALUE },
   { name: "price", ...NUMBER },
   { name: "base_fee_entity", ...VALUE },
@@ -1108,7 +1142,7 @@ const mainSchema = (tx) => [
   { type: "expandable", name: "household", title: tx.sec_household, icon: "mdi:home-lightning-bolt", schema: tariffSchema(tx, true) },
   {
     type: "expandable", name: "feed_in", title: tx.sec_feed_in, icon: "mdi:transmission-tower-export",
-    schema: [{ name: "name", ...TEXT }, { name: "price_entity", ...VALUE }, { name: "price", ...NUMBER }, pricesSchema(tx, false), { name: "compensation", ...METER }],
+    schema: [{ name: "name", ...TEXT }, { name: "tariff", ...VALUE }, { name: "price_entity", ...VALUE }, { name: "price", ...NUMBER }, pricesSchema(tx, false), { name: "compensation", ...METER }],
   },
   { type: "expandable", name: "pv", title: tx.sec_pv, icon: "mdi:solar-power", schema: [{ name: "energy", ...METER }] },
   { type: "expandable", name: "fees", title: tx.sec_fees, icon: "mdi:cash-clock", schema: [{ name: "name", ...TEXT }, { name: "entity", ...METER }] },
