@@ -133,6 +133,21 @@ household:
 - Auch `feed_in` kennt einen Preisverlauf (nur `price`).
 - Der Preis neben einer Zeile ist der Durchschnitt im Zeitraum, gewichtet nach Menge.
 
+### Preise aus einem Tarif-Sensor
+
+Statt die Preise in der Karte aufzulisten, kann ein Tarif auf einen Sensor zeigen, der den Preisverlauf als Attribut trägt – etwa aus einer kleinen Integration, in der die Preise an einer Stelle für alle Karten gepflegt werden:
+
+```yaml
+heat_pump:
+  tariff: sensor.tarif_waermepumpe_arbeitspreis
+```
+
+- Der Zustand des Sensors ist der heute gültige Arbeitspreis (je kWh, wie bei `price_entity`).
+- Sein Attribut `prices` ist eine Liste aus `from`, `price`, `base_fee`, `yearly_fee` und wahlweise `supplier`, wie im Preisverlauf oben; sie ersetzt die `prices` der Karte.
+- Ein Attribut `credits` (Liste aus `date`, `name`, `amount`) kommt zu den Gutschriften der Karte dazu.
+- `supplier` kommt aus dem Sensor, außer du trägst in der Karte einen ein.
+- Geht für `heat_pump`, `household` und `feed_in`.
+
 ### Fertige Kostenzähler
 
 Ohne Preisverlauf rechnet die Karte Menge × **heutigen** Preis. Wer schon Kostenzähler hat – etwa die, die das Energie-Dashboard je Netzquelle anlegt (`sensor.…_cost`, `sensor.…_compensation`) –, kann sie eintragen; dann nimmt die Karte deren Statistik und rechnet nicht selbst:
@@ -152,8 +167,8 @@ Ohne Preisverlauf rechnet die Karte Menge × **heutigen** Preis. Wer schon Koste
 | `period` | `month` | Zeitraum beim Öffnen: `day`, `month`, `year` |
 | `z1.import`, `z1.export` | – | Zählerwerke am Netzanschluss |
 | `z2.import`, `z2.export` | – | Zählerwerke am Haushaltszähler |
-| `heat_pump.*`, `household.*` | | `name`, `supplier`, `icon`, `price` / `price_entity`, `base_fee` / `base_fee_entity`, `yearly_fee` / `yearly_fee_entity`, `cost` |
-| `feed_in.*` | | `name`, `price` / `price_entity`, `compensation` |
+| `heat_pump.*`, `household.*` | | `name`, `supplier`, `icon`, `tariff`, `price` / `price_entity`, `base_fee` / `base_fee_entity`, `yearly_fee` / `yearly_fee_entity`, `cost` |
+| `feed_in.*` | | `name`, `tariff`, `price` / `price_entity`, `compensation` |
 | `pv.energy` | – | Zählerstand der PV-Erzeugung |
 | `fees.name`, `fees.entity` | `Grundpreise` | Bezeichnung der Zeile; fertiger Zähler für alle festen Kosten |
 | `heat_pump.prices`, `household.prices` | `[]` | Preisverlauf: Liste aus `from`, `price`, `base_fee`, `yearly_fee` |

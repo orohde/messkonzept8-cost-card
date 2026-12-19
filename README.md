@@ -133,6 +133,21 @@ household:
 - `feed_in` knows a price history as well (only `price`).
 - The price shown next to a row is the average over the period, weighted by energy.
 
+### Prices from a tariff sensor
+
+Instead of listing the prices in the card, a tariff can point to a sensor that carries the price history as an attribute – for example one from a small integration where the prices are kept in one place for all cards:
+
+```yaml
+heat_pump:
+  tariff: sensor.tariff_heat_pump_energy_price
+```
+
+- The sensor's state is the energy price valid today (per kWh, as with `price_entity`).
+- Its attribute `prices` is a list of `from`, `price`, `base_fee`, `yearly_fee` and optionally `supplier`, as in the price history above; it replaces the card's own `prices`.
+- An optional attribute `credits` (list of `date`, `name`, `amount`) is added to the card's credits.
+- `supplier` is taken from the sensor unless you set one in the card.
+- Works for `heat_pump`, `household` and `feed_in`.
+
 ### Existing cost counters
 
 Without a price history the card calculates energy × **today's** price. If you already have cost counters – for example those the Energy dashboard creates per grid source (`sensor.…_cost`, `sensor.…_compensation`) – you can enter them; the card then uses their statistics instead of calculating:
@@ -152,8 +167,8 @@ Without a price history the card calculates energy × **today's** price. If you 
 | `period` | `month` | Period when opened: `day`, `month`, `year` |
 | `z1.import`, `z1.export` | – | Registers at the grid connection |
 | `z2.import`, `z2.export` | – | Registers at the household meter |
-| `heat_pump.*`, `household.*` | | `name`, `supplier`, `icon`, `price` / `price_entity`, `base_fee` / `base_fee_entity`, `yearly_fee` / `yearly_fee_entity`, `cost` |
-| `feed_in.*` | | `name`, `price` / `price_entity`, `compensation` |
+| `heat_pump.*`, `household.*` | | `name`, `supplier`, `icon`, `tariff`, `price` / `price_entity`, `base_fee` / `base_fee_entity`, `yearly_fee` / `yearly_fee_entity`, `cost` |
+| `feed_in.*` | | `name`, `tariff`, `price` / `price_entity`, `compensation` |
 | `pv.energy` | – | Meter reading of the PV production |
 | `fees.name`, `fees.entity` | `Standing charges` | Name of the row; existing counter for all fixed costs |
 | `heat_pump.prices`, `household.prices` | `[]` | Price history: list of `from`, `price`, `base_fee`, `yearly_fee` |
